@@ -13,21 +13,21 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@google/adk": "^1.4.0",
-    "@google/genai": "^2.13.0",
-    "@napi-rs/canvas": "^1.0.2",
+    "@google/adk": "^1.6.0",
+    "@google/genai": "^2.32.0",
+    "@napi-rs/canvas": "^1.2.1",
     "@sinclair/typebox": "0.34.52",
-    "elysia": "^1.4.29",
+    "elysia": "^1.4.32",
     "gamedig": "^5.3.3",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.5",
+    "@biomejs/biome": "^2.6.9",
     "@types/bun": "latest",
     "@types/gamedig": "^5.0.3",
     "typescript": "^7.0.2"
   },
   "overrides": {
-    "adm-zip": "0.6.0"
+    "adm-zip": "0.6.1"
   }
 }
