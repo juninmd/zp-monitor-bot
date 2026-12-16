@@ -1,0 +1,2 @@
+# Falsos positivos do Gitleaks no historico (16/12/2026): ver PR de CI
+4a116719509d4606ae374155301476ed03c58cc5:.github/workflows/ci.yml:juninmd-hardcoded-password:32
