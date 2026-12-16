@@ -1,0 +1,3 @@
+
+# Falso positivo em workflow: RCON_PASSWORD com valor fake usado só nos testes.
+4a116719509d4606ae374155301476ed03c58cc5:.github/workflows/ci.yml:juninmd-hardcoded-password:32
