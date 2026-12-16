@@ -1,4 +1,4 @@
-import { FunctionTool } from "@google/adk";
+import { type BaseTool, FunctionTool } from "@google/adk";
 import { z } from "zod";
 import { type AuditEvent, auditEvent } from "../database";
 import { storeKnowledgeText } from "../knowledgeStore";
@@ -21,7 +21,7 @@ const productionDependencies: KnowledgeToolDependencies = {
 export function buildKnowledgeTools(
   identity: KnowledgeToolActor,
   dependencies: KnowledgeToolDependencies = productionDependencies,
-): FunctionTool[] {
+): BaseTool[] {
   return [
     new FunctionTool({
       name: "store_zombie_knowledge",
