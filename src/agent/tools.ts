@@ -1,4 +1,4 @@
-import { FunctionTool } from "@google/adk";
+import { type BaseTool, FunctionTool } from "@google/adk";
 import { z } from "zod";
 import { config } from "../config";
 import { type AuditEvent, auditEvent } from "../database";
@@ -40,7 +40,7 @@ const productionDependencies: PlayerToolDependencies = {
 export function buildToolsForPlayer(
   player: PlayerCtx,
   dependencies: PlayerToolDependencies = productionDependencies,
-): FunctionTool[] {
+): BaseTool[] {
   // amx_* commands take the in-game name; a quoted exact-name target is safer
   // than uid against a stale/duplicated slot, and avoids letting the LLM name
   // an arbitrary other player (only this sender's own name is ever used).
