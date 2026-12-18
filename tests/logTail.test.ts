@@ -64,4 +64,24 @@ describe("consumeStream", () => {
     await consumeStream(stream, (e) => seen.push(String(e)));
     expect(seen.length).toBeGreaterThanOrEqual(0);
   });
+
+  test("não descarta linha mais nova quando o timestamp muda de sem fração para com fração", async () => {
+    const seen: string[] = [];
+    const lines = [
+      '2030-01-01T00:00:00Z L 01/01/2030 - 00:00:00: "A<1><STEAM_0:0:1><CT>" say "antes"\n',
+      '2030-01-01T00:00:00.5Z L 01/01/2030 - 00:00:00: "A<1><STEAM_0:0:1><CT>" say "depois"\n',
+    ];
+    await consumeStream(streamOf([enc.encode(lines.join(""))]), (e) => seen.push(String(e)));
+    expect(seen).toHaveLength(2);
+  });
+
+  test("preserva ordem em timestamps com fração de nanossegundos", async () => {
+    const seen: string[] = [];
+    const lines = [
+      '2031-01-01T00:00:00.000000001Z L 01/01/2031 - 00:00:00: "A<1><STEAM_0:0:1><CT>" say "um"\n',
+      '2031-01-01T00:00:00.000000002Z L 01/01/2031 - 00:00:00: "A<1><STEAM_0:0:1><CT>" say "dois"\n',
+    ];
+    await consumeStream(streamOf([enc.encode(lines.join(""))]), (e) => seen.push(String(e)));
+    expect(seen).toHaveLength(2);
+  });
 });

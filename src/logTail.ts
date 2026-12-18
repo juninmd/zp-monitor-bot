@@ -20,10 +20,27 @@ const TIMESTAMP_LINE_RE = /^(\S+) (.*)$/;
 // perdia pra sempre os eventos de disconnect ocorridos durante o gap, e a
 // sessão em `player_sessions` nunca fechava.
 let lastEventAt: string | null = null;
+let lastEventNs: bigint | null = null;
+
+const RFC3339_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Converte para nanossegundos para comparar em ordem cronológica real. O
+ * RFC3339Nano omite frações e varia os dígitos; comparar como string colocava
+ * "…:00Z" (zeta > ponto) depois de "…:00.5Z" e descartava linhas mais novas.
+ */
+function timestampNanos(at: string): bigint | null {
+  const m = at.match(RFC3339_RE);
+  if (!m) return null;
+  const baseMs = Date.parse(`${m[1]}${m[3]}`);
+  if (!Number.isFinite(baseMs)) return null;
+  const fraction = (m[2] ?? "").padEnd(9, "0").slice(0, 9);
+  return BigInt(baseMs) * 1_000_000n + BigInt(fraction);
+}
 
 function stripTimestamp(raw: string): { at: string | null; line: string } {
   const m = raw.match(TIMESTAMP_LINE_RE);
-  if (!m) return { at: null, line: raw };
+  if (!m || !RFC3339_RE.test(m[1] ?? "")) return { at: null, line: raw };
   return { at: m[1] ?? null, line: m[2] ?? "" };
 }
 
@@ -55,10 +72,16 @@ export async function consumeStream(
       if (!raw.trim()) continue;
       const { at, line } = stripTimestamp(raw);
       // --since-time é inclusivo: a linha de corte pode vir de novo na
-      // reconexão. Timestamp tem precisão de nanossegundo, então "<=" evita
-      // reprocessar sem risco real de descartar um evento distinto.
+      // reconexão. Nanossegundos tornam o "<=’ seguro contra reprocessar a
+      // mesma linha; igual é duplicata da reconexão.
       if (at) {
-        if (lastEventAt && at <= lastEventAt) continue;
+        const ns = timestampNanos(at);
+        if (lastEventNs !== null && ns !== null) {
+          if (ns <= lastEventNs) continue;
+        } else if (lastEventAt && at <= lastEventAt) {
+          continue;
+        }
+        if (ns !== null) lastEventNs = ns;
         lastEventAt = at;
       }
       const event = parseLine(line);

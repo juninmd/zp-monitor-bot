@@ -1,5 +1,11 @@
-import { expect, test } from "bun:test";
-import { decideMapRotation, type MapRotationConfig } from "../src/mapRotation";
+import { expect, spyOn, test } from "bun:test";
+import {
+  checkMapRotation,
+  decideMapRotation,
+  type MapRotationConfig,
+  type MapRotationRuntimeDeps,
+} from "../src/mapRotation";
+import { monitorState } from "../src/monitorState";
 
 const baseConfig: MapRotationConfig = {
   enabled: true,
@@ -82,4 +88,60 @@ test("prioriza mapa candidato com maior score de retenção quando disponível",
     zm_c: 6.5,
   });
   expect(decision.targetMap).toBe("zm_c");
+});
+
+test("falha no changelevel não queima o cooldown: tenta de novo no próximo tick", async () => {
+  const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+  monitorState.connection.online = true;
+  monitorState.info = {
+    name: "x",
+    map: "zm_unpopular",
+    players: 0,
+    maxplayers: 32,
+    bots: 0,
+    password: false,
+    ping: 5,
+  };
+  monitorState.players = [];
+
+  let now = 1_000_000;
+  const rconCalls: string[] = [];
+  const notified: string[] = [];
+  let rconFails = true;
+  const deps: Partial<MapRotationRuntimeDeps> = {
+    now: () => now,
+    loadScores: async () => ({}),
+    config: {
+      ...baseConfig,
+      popularMaps: [],
+      candidateMaps: ["zm_good"],
+    },
+    runRcon: async (command) => {
+      rconCalls.push(command);
+      if (rconFails) throw new Error("RCON timeout");
+      return "ok";
+    },
+    notify: (text) => {
+      notified.push(text);
+    },
+  };
+
+  await checkMapRotation(deps);
+  expect(rconCalls).toHaveLength(0);
+
+  now += 16 * 60_000;
+  await checkMapRotation(deps);
+  expect(rconCalls).toEqual(["changelevel zm_good"]);
+  expect(notified).toHaveLength(0);
+
+  rconFails = false;
+  now += 60_000;
+  await checkMapRotation(deps);
+  expect(rconCalls).toEqual(["changelevel zm_good", "changelevel zm_good"]);
+  expect(notified).toHaveLength(1);
+
+  now += 60_000;
+  await checkMapRotation(deps);
+  expect(rconCalls).toHaveLength(2);
+  errorSpy.mockRestore();
 });
