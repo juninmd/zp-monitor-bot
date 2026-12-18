@@ -6,7 +6,7 @@
 
 Command center do servidor de Counter-Strike 1.6 Zombie Plague: monitora o servidor por A2S e RCON, serve um dashboard em tempo real por WebSocket, responde perguntas com um agente Google ADK sobre uma base RAG em pgvector e opera o servidor pelo Telegram com allowlist e auditoria.
 
-O bot foi feito para um servidor específico (`server-do-junin`) e assume que o servidor CS roda em Kubernetes, com os logs acessíveis por `kubectl logs` e os arquivos do mapa por `kubectl exec`. Fora desse ambiente ele funciona em modo degradado — as seções de arquitetura e limitações dizem exatamente o que cai.
+O bot foi feito para um servidor específico (`server-do-junin`) e assume que o servidor CS roda em Kubernetes, com os logs acessíveis por `kubectl logs` ou pela API do Kubernetes e os arquivos do mapa por `kubectl exec`. Fora desse ambiente ele funciona em modo degradado — as seções de arquitetura e limitações dizem exatamente o que cai.
 
 ## Segurança em primeiro lugar
 
@@ -20,7 +20,7 @@ Esta é a parte do projeto que mais importa, porque o bot tem RCON e um LLM no m
 - **Texto de jogador e de LLM não é comando.** Respostas do agente passam por `sanitizeChatReply` antes de virarem `amx_csay`; o conteúdo recuperado do RAG entra no prompt marcado como dado não confiável, com instrução explícita para não seguir comandos embutidos.
 - **Auditoria.** Perguntas, respostas, comandos, saídas de RCON e tentativas negadas são gravados em `audit_events` com `action` (`question`, `command`, `security`, `knowledge`), `status` (`started`, `success`, `denied`, `failed`), ator, chat, request, response e metadata. Sem banco, a auditoria fica desligada — e isso é uma limitação operacional, não um modo recomendado.
 - **A tool de escrita só existe no caminho do administrador.** `store_zombie_knowledge` é adicionada somente ao agente de perguntas do Telegram (`answerZombieQuestion`), não às tools do chat do jogo. Cada gravação audita antes e depois, e só devolve sucesso após o embed e o upsert no pgvector.
-- **Segredos** vêm de `.env` local ou Kubernetes Secret. O Dockerfile copia `src`, `public` e `knowledge`; não há token no repositório nem na imagem.
+- **Segredos** vêm de `.env` local ou Kubernetes Secret. O Dockerfile copia `src`, `public`, `assets` e `knowledge`; não há token no repositório nem na imagem.
 - **O que ainda é aberto:** o dashboard (`/`), `/stats`, `/api/state`, `/api/today` e o WebSocket `/ws` não têm autenticação. Trate o serviço como interno e não publique a porta 8091 na internet.
 
 ## O que ele faz
@@ -34,7 +34,7 @@ Esta é a parte do projeto que mais importa, porque o bot tem RCON e um LLM no m
 | Métricas e Heatmap | Kills (com coordenadas 3D `x, y, z` do mapa), mortes, pico de humanos, jogadores distintos, linhas de chat, top fraggers, rivalidades e armas; limpeza automática após `RETENTION_DAYS` |
 | Radar e Heatmap PNG | Desenha posição/direção dos jogadores e mapas de calor de abates sobre o overview do mapa (ou grade tática auto-escalável) |
 | Card Visual MVP | Gera relatório PNG (`1200×675`) com KPIs do dia, avatar do MVP, armas letais e Top 5 fraggers (`/resumo` ou `/api/summary.png`) |
-| Log tail | Acompanha `kubectl logs` do container do servidor, parseia conexão, desconexão, chat, kills (com coordenadas) e troca de mapa, e alimenta notificações, Game Master, métricas e agente |
+| Log tail | Acompanha `kubectl logs` (ou a API do Kubernetes no cluster) do container do servidor, parseia conexão, desconexão, chat, kills (com coordenadas) e troca de mapa, e alimenta notificações, Game Master, métricas e agente |
 | Game Master & Comandos | Narra kill streaks (5/10/15) e modos especiais ZP no HUD (`amx_csay`) com cooldown global; comandos rápidos determinísticos `!stats`, `!rank`, `!rival`, `!rtv <mapa>` e `!comandos` respondem sem gastar LLM |
 | Trust Score silencioso | Avalia VAC/game bans, horas de CS, trocas de nick, ReUnion e picos de kills/min no inspetor e alerta o Telegram apenas em `high_risk` |
 | Agente no jogo e RAG | Jogador fala `!ia`, `!bot` ou `!admin` e o agente responde com contexto vivo do servidor e busca RAG (pgvector + sincronização viva de `zp_*.ini` e `mapcycle.txt` do pod), sempre com auditoria e cooldown |
@@ -142,7 +142,7 @@ O Bun carrega o `.env` sozinho. `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` são o
 
 O database precisa existir e já ter a extensão `vector` habilitada; o código cria as tabelas, mas não a extensão. Sem `DATABASE_URL`, o serviço sobe com RAG e auditoria desligados e `/health` responde `503`. Sem `RCON_PASSWORD`, o monitor fica só no A2S e a separação humano/bot vira heurística.
 
-Para o caminho completo (notificações, radar, print), o processo precisa de `kubectl` no PATH, de um kubeconfig com acesso a pods/logs/exec no namespace configurado e do plugin `zp50_telemetry` no servidor.
+Para o caminho completo (notificações, radar, print), o processo precisa de acesso aos pods, logs e exec no namespace configurado — no cluster via service account (log tail) e `kubectl` para os arquivos do mapa, ou localmente com `kubectl` no PATH e kubeconfig — além do plugin `zp50_telemetry` no servidor.
 
 ### Docker
 
@@ -151,7 +151,7 @@ docker build -t zp-monitor-bot:local .
 docker run --rm -p 8091:8091 --env-file .env zp-monitor-bot:local
 ```
 
-A imagem roda como usuário `bun` e expõe `8091`. Ela **não inclui `kubectl`**: o log tail e o print do mapa não funcionam no container padrão; o radar gerado localmente continua disponível.
+A imagem roda como usuário `bun` e expõe `8091`. Ela **não inclui `kubectl`**: o print/heatmap com overview do mapa (que lê arquivos do pod via `kubectl exec`) fica indisponível no container padrão; o radar gerado localmente continua funcionando. O log tail usa a API do Kubernetes quando `KUBERNETES_SERVICE_HOST` está presente (service account com `get` em `pods` e `pods/log` no namespace); fora do cluster ele depende de `kubectl`.
 
 ## Variáveis de ambiente
 
@@ -254,7 +254,7 @@ Workflows reais do repositório:
 
 - **Uma instância.** O estado do monitor e o histórico vivem em memória; duas réplicas fariam duas consultas A2S e dois pollings do Telegram. Escale verticalmente, não horizontalmente.
 - **Leitura sem autenticação.** `/`, `/ws`, `/api/state`, `/api/today` e `/stats` são abertos. O Bearer protege apenas `POST /api/telegram`.
-- **Dependência de `kubectl`.** A imagem não o instala. Sem ele, não há log tail nem print do overview; o radar local continua.
+- **Dependência de `kubectl` para arquivos do pod.** A imagem não o instala. Dentro do cluster o log tail funciona pela API do Kubernetes com a service account, mas print/heatmap do overview continuam dependendo de `kubectl exec` e ficam indisponíveis; fora do cluster, sem `kubectl` também não há log tail. O radar local continua.
 - **Print do mapa depende do servidor.** Precisa de `overviews/<mapa>.txt` e do bitmap no pod, além de calibração para sobrepor posições. Sem isso, degrada para o radar.
 - **Telegram: um consumidor por token.** Em produção o `megabrain` é descrito como o único consumidor de `getUpdates`, encaminhando ao endpoint interno autenticado; nesse arranjo, suba este serviço com `TELEGRAM_POLLING_ENABLED=false` para não disputar updates. Com o polling ligado, este processo é o consumidor.
 - **Sem banco, sem auditoria.** `DATABASE_URL` ausente deixa RAG e `audit_events` desligados, e o `/health` em 503. Não é um modo de produção.
