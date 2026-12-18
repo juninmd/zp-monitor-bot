@@ -38,4 +38,27 @@ describe("player tool matrix", () => {
     ]);
     expect(notifications).toHaveLength(4);
   });
+
+  test("invalid map name does not consume the global map-change cooldown", async () => {
+    const consumed: string[] = [];
+    const tools = buildToolsForPlayer(
+      { name: "Junin", uid: "1", steamId: "STEAM_0:0:1" },
+      {
+        runRcon: async () => "ok",
+        notify: () => {},
+        consume: (key) => {
+          consumed.push(key);
+          return true;
+        },
+        cooldownRemaining: () => 0,
+      },
+    );
+    const changeMap = tools.find((tool) => tool.name === "change_map");
+    const result = await changeMap?.runAsync({
+      args: { mapName: "a!b" },
+      toolContext: undefined as unknown as Context,
+    });
+    expect(result).toMatchObject({ ok: false, reason: "nome de mapa inválido" });
+    expect(consumed).toEqual([]);
+  });
 });

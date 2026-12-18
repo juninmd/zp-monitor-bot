@@ -110,12 +110,40 @@ async function loadMapRetentionScores(days = 14): Promise<Record<string, number>
 let emptySince: number | null = null;
 let lastRotationAt: number | null = null;
 
+export interface MapRotationRuntimeDeps {
+  now: () => number;
+  runRcon: (command: string) => Promise<string>;
+  notify: (text: string) => void;
+  loadScores: () => Promise<Record<string, number>>;
+  config: MapRotationConfig;
+}
+
+function runtimeDeps(): MapRotationRuntimeDeps {
+  return {
+    now: Date.now,
+    runRcon: runRconCommand,
+    notify: sendTelegram,
+    loadScores: () => loadMapRetentionScores(),
+    config: {
+      enabled: config.mapRotationEnabled,
+      emptyMinutes: config.mapRotationEmptyMinutes,
+      cooldownMinutes: config.mapRotationCooldownMinutes,
+      popularMaps: config.mapRotationPopularMaps,
+      candidateMaps: config.mapRotationCandidateMaps,
+    },
+  };
+}
+
 /**
  * Chamado a cada tick (ver setInterval em index.ts) pra atualizar o relógio
  * de vazio e, quando a decisão pura mandar trocar, disparar o `changelevel` e
  * avisar no Telegram o porquê.
  */
-export async function checkMapRotation(): Promise<void> {
+export async function checkMapRotation(
+  overrides: Partial<MapRotationRuntimeDeps> = {},
+): Promise<void> {
+  const deps = { ...runtimeDeps(), ...overrides };
+  const now = deps.now();
   const humans = monitorState.players.length;
   const currentMap = monitorState.info?.map ?? "";
   if (!monitorState.connection.online || !currentMap) return;
@@ -124,35 +152,31 @@ export async function checkMapRotation(): Promise<void> {
     emptySince = null;
     return;
   }
-  if (emptySince === null) emptySince = Date.now();
+  if (emptySince === null) emptySince = now;
 
-  const minutesEmpty = (Date.now() - emptySince) / 60_000;
-  const minutesSinceLastRotation =
-    lastRotationAt === null ? null : (Date.now() - lastRotationAt) / 60_000;
+  const minutesEmpty = (now - emptySince) / 60_000;
+  const minutesSinceLastRotation = lastRotationAt === null ? null : (now - lastRotationAt) / 60_000;
 
-  const scores = await loadMapRetentionScores();
+  const scores = await deps.loadScores();
   const decision = decideMapRotation(
     currentMap,
     humans,
     minutesEmpty,
     minutesSinceLastRotation,
-    {
-      enabled: config.mapRotationEnabled,
-      emptyMinutes: config.mapRotationEmptyMinutes,
-      cooldownMinutes: config.mapRotationCooldownMinutes,
-      popularMaps: config.mapRotationPopularMaps,
-      candidateMaps: config.mapRotationCandidateMaps,
-    },
+    deps.config,
     scores,
   );
   if (!decision.rotate || !decision.targetMap) return;
 
-  lastRotationAt = Date.now();
-  emptySince = null;
   try {
-    await runRconCommand(`changelevel ${decision.targetMap}`);
-    sendTelegram(`🔄 Rotação automática: ${decision.reason}`);
+    await deps.runRcon(`changelevel ${decision.targetMap}`);
   } catch (err) {
+    // Falha transitória de RCON não pode queimar o cooldown inteiro: mantém o
+    // relógio de vazio para tentar de novo no próximo tick.
     console.error("[mapRotation] changelevel failed", err);
+    return;
   }
+  lastRotationAt = now;
+  emptySince = null;
+  deps.notify(`🔄 Rotação automática: ${decision.reason}`);
 }

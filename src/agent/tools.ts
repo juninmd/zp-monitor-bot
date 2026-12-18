@@ -138,16 +138,16 @@ export function buildToolsForPlayer(
       mapName: z.string().min(3).max(32).describe("Nome exato do mapa (ex: zm_dust2)"),
     }),
     execute: async ({ mapName }) => {
+      const safeMap = sanitizeToken(mapName, 32);
+      if (safeMap.length < 3) {
+        return { ok: false, reason: "nome de mapa inválido" };
+      }
       const key = "map-change";
       if (!dependencies.consume(key, config.agentMapChangeCooldownMin)) {
         return {
           ok: false,
           reason: `cooldown global, tente de novo em ${dependencies.cooldownRemaining(key, config.agentMapChangeCooldownMin)} min`,
         };
-      }
-      const safeMap = sanitizeToken(mapName, 32);
-      if (safeMap.length < 3) {
-        return { ok: false, reason: "nome de mapa inválido" };
       }
       const cmd = `changelevel ${safeMap}`;
       const out = await dependencies.runRcon(cmd);
