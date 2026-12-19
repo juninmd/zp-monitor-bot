@@ -6,6 +6,7 @@ import {
   recordKill,
   samplePeakHumans,
 } from "../src/metrics";
+import { enqueueKill, getLiveHeatmap } from "../src/metricsStore";
 
 describe("metrics diárias", () => {
   test("conta kills e mortes apenas com humanos reais", () => {
@@ -52,5 +53,29 @@ describe("metrics diárias", () => {
     expect(metrics.chatLines).toBe(2);
     expect(metrics.distinctHumans).toBe(2);
     expect(metrics.peakHumans).toBe(5);
+  });
+
+  test("sem banco mantém o heatmap vivo com as coordenadas das kills", () => {
+    enqueueKill({
+      killerName: "A",
+      killerSteamId: "STEAM_0:0:1",
+      victimName: "B",
+      victimSteamId: "STEAM_0:0:2",
+      weapon: "knife",
+      map: "zm_heatmap_nodb",
+      victimX: 12,
+      victimY: -34,
+    });
+    enqueueKill({
+      killerName: "A",
+      killerSteamId: "STEAM_0:0:1",
+      victimName: "B",
+      victimSteamId: "STEAM_0:0:2",
+      weapon: "knife",
+      map: "zm_heatmap_nodb",
+    });
+    expect(getLiveHeatmap("zm_heatmap_nodb")).toEqual([
+      { x: 12, y: -34, weapon: "knife", kind: "victim" },
+    ]);
   });
 });

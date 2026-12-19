@@ -47,6 +47,7 @@ export interface DailyTotals {
 
 const LIVE_HEATMAP_CAP = 500;
 const liveHeatmap = new Map<string, HeatmapPoint[]>();
+let pending: KillRow[] = [];
 
 export function recordLiveHeatmapKill(kill: KillRow): void {
   const map = kill.map?.trim();
@@ -57,8 +58,19 @@ export function recordLiveHeatmapKill(kill: KillRow): void {
   liveHeatmap.set(map, list);
 }
 
+/**
+ * Com banco, só as kills ainda no buffer não estão em `kill_events`; derivar
+ * delas evita duplicar os pontos já persistidos depois do flush. Sem banco o
+ * heatmap em memória é a única fonte.
+ */
 export function getLiveHeatmap(map: string): HeatmapPoint[] {
-  return liveHeatmap.get(map) ?? [];
+  if (!database) return liveHeatmap.get(map) ?? [];
+  const points: HeatmapPoint[] = [];
+  for (const kill of pending) {
+    if (kill.map?.trim() !== map || kill.victimX == null || kill.victimY == null) continue;
+    points.push({ x: kill.victimX, y: kill.victimY, weapon: kill.weapon, kind: "victim" });
+  }
+  return points;
 }
 
 export async function initializeMetricsTables(): Promise<void> {
@@ -90,6 +102,8 @@ export async function initializeMetricsTables(): Promise<void> {
   await database`ALTER TABLE kill_events ADD COLUMN IF NOT EXISTS victim_z integer`;
   await database`CREATE INDEX IF NOT EXISTS kill_events_created_at_idx ON kill_events (created_at DESC)`;
   await database`CREATE INDEX IF NOT EXISTS kill_events_map_idx ON kill_events (map, created_at DESC)`;
+  await database`CREATE INDEX IF NOT EXISTS kill_events_killer_idx ON kill_events (killer_steam_id, created_at DESC)`;
+  await database`CREATE INDEX IF NOT EXISTS kill_events_victim_idx ON kill_events (victim_steam_id, created_at DESC)`;
   // Amostra de presença: 1/min é o suficiente para pico, horário nobre e
   // retenção, sem inflar a tabela como o polling de 3s faria.
   await database`
@@ -104,7 +118,6 @@ export async function initializeMetricsTables(): Promise<void> {
   await database`CREATE INDEX IF NOT EXISTS presence_samples_created_at_idx ON presence_samples (created_at DESC)`;
 }
 
-let pending: KillRow[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function flush(): Promise<void> {
@@ -140,8 +153,10 @@ async function flush(): Promise<void> {
 
 /** Enfileira uma kill entre humanos. Sem banco, guarda apenas no heatmap vivo. */
 export function enqueueKill(kill: KillRow): void {
-  recordLiveHeatmapKill(kill);
-  if (!database) return;
+  if (!database) {
+    recordLiveHeatmapKill(kill);
+    return;
+  }
   pending.push(kill);
   if (pending.length >= FLUSH_MAX_ROWS) {
     void flush();

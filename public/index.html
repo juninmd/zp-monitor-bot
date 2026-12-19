@@ -66,6 +66,7 @@
       transition: border-color .15s, background .15s;
     }
     .btn:hover { border-color: #3a4f70; background: #1c2a3d; }
+    .btn:focus-visible, .link-btn:focus-visible { outline: 2px solid var(--h); outline-offset: 2px; }
     .btn.active { background: rgba(75, 163, 255, .18); border-color: var(--h); color: #bfe0ff; }
     .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; padding-bottom: 40px; }
     .card {
@@ -162,6 +163,9 @@
       header { align-items: flex-start; flex-direction: column; }
       .kv-grid { grid-template-columns: 1fr; }
     }
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; scroll-behavior: auto !important; }
+    }
   </style>
 </head>
 <body>
@@ -173,8 +177,8 @@
     <div class="header-actions">
       <button class="btn" id="openSummaryBtn">🖼️ Card MVP do Dia</button>
       <div class="status">
-        <span id="dot" class="dot"></span>
-        <span id="status">conectando…</span>
+        <span id="dot" class="dot" aria-hidden="true"></span>
+        <span id="status" role="status">conectando…</span>
       </div>
     </div>
   </header>
@@ -230,12 +234,12 @@
       <div class="row-head">
         <h2>Radar & Heatmap</h2>
         <div class="tabs">
-          <button class="btn active" id="modeRadarBtn">📡 Radar</button>
-          <button class="btn" id="modeHeatBtn">🔥 Heatmap</button>
+          <button type="button" class="btn active" id="modeRadarBtn" aria-pressed="true">📡 Radar</button>
+          <button type="button" class="btn" id="modeHeatBtn" aria-pressed="false">🔥 Heatmap</button>
         </div>
       </div>
       <div class="radar-wrap">
-        <canvas id="radarCanvas" width="480" height="360"></canvas>
+        <canvas id="radarCanvas" width="480" height="360" role="img" aria-label="Radar e heatmap do mapa"></canvas>
       </div>
       <div class="sub" id="radarStatus">Aguardando posições ou kills com coordenadas…</div>
     </section>
@@ -263,10 +267,10 @@
       <div class="row-head">
         <h2>Comunidade & Auditoria</h2>
         <div class="tabs">
-          <button class="btn active" data-tab="sessions">📅 Hoje</button>
-          <button class="btn" data-tab="fraggers">🥇 Top Dia</button>
-          <button class="btn" data-tab="ranking">🏆 7 Dias</button>
-          <button class="btn" data-tab="audit">🛡️ Auditoria</button>
+          <button type="button" class="btn active" data-tab="sessions" aria-pressed="true">📅 Hoje</button>
+          <button type="button" class="btn" data-tab="fraggers" aria-pressed="false">🥇 Top Dia</button>
+          <button type="button" class="btn" data-tab="ranking" aria-pressed="false">🏆 7 Dias</button>
+          <button type="button" class="btn" data-tab="audit" aria-pressed="false">🛡️ Auditoria</button>
         </div>
       </div>
       <div id="tab-sessions">
@@ -289,22 +293,22 @@
   </main>
 
   <div class="modal-backdrop" id="playerModal">
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="playerModalTitle">
       <div class="row-head">
-        <h2>Perfil & Confiança do Jogador</h2>
-        <button class="btn" onclick="closeModal('playerModal')">Fechar</button>
+        <h2 id="playerModalTitle">Perfil & Confiança do Jogador</h2>
+        <button type="button" class="btn" onclick="closeModal('playerModal')">Fechar</button>
       </div>
       <div id="playerModalBody" class="muted">Carregando…</div>
     </div>
   </div>
 
   <div class="modal-backdrop" id="summaryModal">
-    <div class="modal wide-modal">
+    <div class="modal wide-modal" role="dialog" aria-modal="true" aria-labelledby="summaryModalTitle">
       <div class="row-head">
-        <h2>Resumo Diário / MVP</h2>
+        <h2 id="summaryModalTitle">Resumo Diário / MVP</h2>
         <div class="tabs">
           <a class="btn" id="downloadSummaryLink" href="/api/summary.png" download="zp-resumo.png">⬇️ Baixar PNG</a>
-          <button class="btn" onclick="closeModal('summaryModal')">Fechar</button>
+          <button type="button" class="btn" onclick="closeModal('summaryModal')">Fechar</button>
         </div>
       </div>
       <img id="summaryImg" alt="Card MVP do Dia" style="width:100%;border-radius:12px;border:1px solid var(--line)" />
@@ -316,17 +320,42 @@
     let chart;
     let lastState = null;
     let radarMode = 'radar';
-    let mapMetaCache = { map: '', meta: null, img: null };
+    const MAP_META_TTL_MS = 30_000;
+    let mapMetaCache = { map: '', meta: null, img: null, imgUrl: '', at: 0 };
+    let spatialRequest = 0;
+    let spatialQueued = false;
+    let lastFocus = null;
 
     const duration = s => s == null ? '—' : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`;
-    function escapeHtml(v) { const d = document.createElement('div'); d.textContent = String(v ?? ''); return d.innerHTML; }
+    function escapeHtml(v) {
+      return String(v ?? '').replace(/[&<>"']/g, c => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+      ));
+    }
     function flagEmoji(code) {
       if (!code || !/^[A-Z]{2}$/.test(code)) return '';
       return String.fromCodePoint(0x1f1e6 + code.charCodeAt(0) - 65, 0x1f1e6 + code.charCodeAt(1) - 65) + ' ';
     }
 
-    function openModal(id) { el(id).classList.add('open'); }
-    function closeModal(id) { el(id).classList.remove('open'); }
+    function openModal(id) {
+      lastFocus = document.activeElement;
+      el(id).classList.add('open');
+      el(id).querySelector('button')?.focus();
+    }
+    function closeModal(id) {
+      el(id).classList.remove('open');
+      if (lastFocus instanceof HTMLElement) lastFocus.focus();
+    }
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      const open = document.querySelector('.modal-backdrop.open');
+      if (open) closeModal(open.id);
+    });
+    document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+      backdrop.addEventListener('click', e => {
+        if (e.target === backdrop) closeModal(backdrop.id);
+      });
+    });
 
     el('openSummaryBtn').onclick = () => {
       el('summaryImg').src = `/api/summary.png?t=${Date.now()}`;
@@ -336,20 +365,30 @@
     el('modeRadarBtn').onclick = () => {
       radarMode = 'radar';
       el('modeRadarBtn').classList.add('active');
+      el('modeRadarBtn').setAttribute('aria-pressed', 'true');
       el('modeHeatBtn').classList.remove('active');
-      drawSpatial();
+      el('modeHeatBtn').setAttribute('aria-pressed', 'false');
+      void drawSpatial();
     };
     el('modeHeatBtn').onclick = () => {
       radarMode = 'heatmap';
       el('modeHeatBtn').classList.add('active');
+      el('modeHeatBtn').setAttribute('aria-pressed', 'true');
       el('modeRadarBtn').classList.remove('active');
-      drawSpatial();
+      el('modeRadarBtn').setAttribute('aria-pressed', 'false');
+      // Abrir o heatmap deve buscar kills novas, não esperar o TTL do cache.
+      mapMetaCache.at = 0;
+      void drawSpatial();
     };
 
     document.querySelectorAll('[data-tab]').forEach(btn => {
       btn.onclick = () => {
-        document.querySelectorAll('[data-tab]').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('[data-tab]').forEach(b => {
+          b.classList.remove('active');
+          b.setAttribute('aria-pressed', 'false');
+        });
         btn.classList.add('active');
+        btn.setAttribute('aria-pressed', 'true');
         const tab = btn.dataset.tab;
         ['sessions', 'fraggers', 'ranking', 'audit'].forEach(t => {
           el(`tab-${t}`).style.display = t === tab ? 'block' : 'none';
@@ -360,22 +399,26 @@
 
     async function ensureMapMeta(map) {
       if (!map) return null;
-      if (mapMetaCache.map === map && mapMetaCache.meta) return mapMetaCache;
+      const cached = mapMetaCache.map === map && mapMetaCache.meta;
+      if (cached && Date.now() - mapMetaCache.at < MAP_META_TTL_MS) return mapMetaCache;
       try {
-        const meta = await fetch(`/api/map/meta/${encodeURIComponent(map)}`).then(r => r.json());
-        let img = null;
-        if (meta.available && meta.imageUrl) {
+        const response = await fetch(`/api/map/meta/${encodeURIComponent(map)}`);
+        if (!response.ok) throw new Error(String(response.status));
+        const meta = await response.json();
+        const imageUrl = meta.imageUrl || '';
+        let img = cached && mapMetaCache.imgUrl === imageUrl ? mapMetaCache.img : null;
+        if (meta.available && imageUrl && !img) {
           img = await new Promise(resolve => {
             const im = new Image();
             im.onload = () => resolve(im);
             im.onerror = () => resolve(null);
-            im.src = meta.imageUrl;
+            im.src = imageUrl;
           });
         }
-        mapMetaCache = { map, meta, img };
+        mapMetaCache = { map, meta, img, imgUrl: imageUrl, at: Date.now() };
         return mapMetaCache;
       } catch {
-        return null;
+        return cached ? mapMetaCache : null;
       }
     }
 
@@ -401,10 +444,12 @@
     }
 
     async function drawSpatial() {
+      const request = ++spatialRequest;
       const canvas = el('radarCanvas');
       const ctx = canvas.getContext('2d');
       const map = lastState?.info?.map || '';
       const entry = await ensureMapMeta(map);
+      if (request !== spatialRequest) return;
       const meta = entry?.meta;
       const bgImg = entry?.img;
 
@@ -461,9 +506,11 @@
           ctx.beginPath(); ctx.arc(pos[0], pos[1], rad, 0, Math.PI * 2); ctx.fill();
         }
         ctx.globalCompositeOperation = 'source-over';
-        el('radarStatus').textContent = heatPoints.length
+        const heatmapStatus = heatPoints.length
           ? `${heatPoints.length} eliminações registradas em ${map || 'mapa atual'} (últimos 14 dias)`
           : `Sem kills com coordenadas registradas para ${map || 'este mapa'} ainda.`;
+        el('radarStatus').textContent = heatmapStatus;
+        canvas.setAttribute('aria-label', `Heatmap de ${map || 'mapa atual'}: ${heatmapStatus}`);
         return;
       }
 
@@ -486,9 +533,20 @@
         }
         ctx.fill();
       }
-      el('radarStatus').textContent = radarPlayers.length
+      const radarStatus = radarPlayers.length
         ? `Ao vivo: ${radarPlayers.length} marcadores em ${map || 'mapa'} (${bgImg ? 'overview calibrado' : 'grade automática'})`
         : 'Aguardando telemetria de posições do servidor…';
+      el('radarStatus').textContent = radarStatus;
+      canvas.setAttribute('aria-label', `Radar de ${map || 'mapa atual'} com ${radarPlayers.length} marcadores`);
+    }
+
+    function scheduleSpatial() {
+      if (spatialQueued) return;
+      spatialQueued = true;
+      requestAnimationFrame(() => {
+        spatialQueued = false;
+        void drawSpatial();
+      });
     }
 
     let playerRequest = 0;
@@ -499,7 +557,9 @@
       el('playerModalBody').innerHTML = '<div class="muted">Consultando perfil, Steam e rivalidades…</div>';
       openModal('playerModal');
       try {
-        const d = await fetch(`/api/player/${encodeURIComponent(steamId)}`).then(r => r.json());
+        const response = await fetch(`/api/player/${encodeURIComponent(steamId)}`);
+        if (!response.ok) throw new Error(String(response.status));
+        const d = await response.json();
         if (request !== playerRequest) return;
         const trustClass = d.trust.level === 'trusted' ? 'ok' : d.trust.level === 'high_risk' ? 'danger' : d.trust.level === 'watch' ? 'warn' : 'info';
         const kd = (d.summary.rank7d.kills / Math.max(1, d.summary.rank7d.deaths)).toFixed(2);
@@ -529,7 +589,10 @@
         el('playerModalBody').innerHTML = '<div class="z">Erro ao carregar dados do jogador.</div>';
       }
     }
-    window.inspectPlayer = inspectPlayer;
+    document.addEventListener('click', e => {
+      const target = e.target instanceof Element ? e.target.closest('[data-steam-id]') : null;
+      if (target) void inspectPlayer(target.getAttribute('data-steam-id') || '');
+    });
     window.closeModal = closeModal;
 
     function render(s) {
@@ -559,7 +622,7 @@
       el('playerRows').innerHTML = s.players.length
         ? s.players.map(p => {
             const nameCell = p.steamId
-              ? `<button class="link-btn" onclick="inspectPlayer('${escapeHtml(p.steamId)}')">${escapeHtml(p.name)}</button>`
+              ? `<button type="button" class="link-btn" data-steam-id="${escapeHtml(p.steamId)}">${escapeHtml(p.name)}</button>`
               : escapeHtml(p.name);
             return `<tr><td>${nameCell}</td><td>${p.score}</td><td>${duration(p.time)}</td><td>${p.ping == null ? '—' : p.ping + ' ms'}</td></tr>`;
           }).join('')
@@ -599,7 +662,7 @@
       } else {
         drawFallbackChart(el('history'), s.history, data.labels);
       }
-      void drawSpatial();
+      scheduleSpatial();
     }
 
     function drawFallbackChart(canvas, history, labels) {
@@ -669,7 +732,7 @@
         : '';
 
       el('todayRows').innerHTML = d.players.length
-        ? d.players.map(p => `<tr><td>${flagEmoji(p.countryCode)}<button class="link-btn" onclick="inspectPlayer('${escapeHtml(p.steamId)}')">${escapeHtml(p.name)}</button></td><td>${new Date(p.connectedAt).toLocaleTimeString('pt-BR')}</td><td>${duration(p.durationSeconds)}</td></tr>`).join('')
+        ? d.players.map(p => `<tr><td>${flagEmoji(p.countryCode)}<button type="button" class="link-btn" data-steam-id="${escapeHtml(p.steamId)}">${escapeHtml(p.name)}</button></td><td>${new Date(p.connectedAt).toLocaleTimeString('pt-BR')}</td><td>${duration(p.durationSeconds)}</td></tr>`).join('')
         : '<tr><td colspan="3" class="muted">Ninguém entrou hoje</td></tr>';
 
       el('todayFraggers').innerHTML = m.topFraggers.length
@@ -679,7 +742,7 @@
       el('todayRanking').innerHTML = d.ranking.length
         ? d.ranking.map(r => {
             const label = r.steamId
-              ? `<button class="link-btn" onclick="inspectPlayer('${escapeHtml(r.steamId)}')">${escapeHtml(r.name)}</button>`
+              ? `<button type="button" class="link-btn" data-steam-id="${escapeHtml(r.steamId)}">${escapeHtml(r.name)}</button>`
               : escapeHtml(r.name);
             return `<li>${label} — ${r.kills} frags</li>`;
           }).join('')
